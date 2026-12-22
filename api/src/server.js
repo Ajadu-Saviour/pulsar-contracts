@@ -4,10 +4,28 @@ import { errorMiddleware } from "./middleware/errors.js";
 import { auditMiddleware } from "./middleware/audit.js";
 import merchantsRouter from "./routes/merchants.js";
 import paymentsRouter from "./routes/payments.js";
+import healthRouter from "./routes/health.js";
 
 export function buildCorsOptions(env = process.env) {
   const nodeEnv = env.NODE_ENV || "development";
   const isProduction = nodeEnv === "production";
+
+  if (!isProduction) {
+    // Development: allow all origins.
+    return {
+      origin: true,
+      credentials: true,
+    };
+  }
+
+  // Production: restrict origins
+  return {
+    origin: process.env.CORS_ORIGIN || "https://example.com",
+    credentials: true,
+  };
+}
+
+const app = express();
 
 // Attach a request ID to every request for inclusion in error responses.
 app.use((req, res, next) => {
@@ -18,13 +36,12 @@ app.use((req, res, next) => {
 
 app.use(express.json());
 
-  if (!isProduction) {
-    // Development: allow all origins.
-    return {
-      origin: true,
-      credentials: true,
-    };
-  }
+// Health endpoint (no auth required)
+app.use("/health", healthRouter);
+
+// API routes
+app.use("/api/merchants", merchantsRouter);
+app.use("/api/payments", paymentsRouter);
 
 // 404 handler for unmatched routes, using the standard error format.
 app.use((req, res, next) => {

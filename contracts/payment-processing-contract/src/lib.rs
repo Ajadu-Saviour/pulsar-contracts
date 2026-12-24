@@ -46,6 +46,14 @@ use types::{
 /// Soroban CPU/memory limits.
 pub const MAX_SUBSCRIPTIONS_PER_MERCHANT: u32 = 10_000;
 
+/// Minimum allowed value for the default multisig expiry, in seconds (SC-060).
+///
+/// `set_default_multisig_expiry` rejects any value below this threshold with
+/// [`PaymentError::InvalidInput`]. A value of `0` (or anything below 60
+/// seconds) would cause every multisig payment to expire immediately after
+/// initiation, rendering the feature unusable.
+pub const MIN_MULTISIG_EXPIRY: u64 = 60;
+
 #[contract]
 pub struct PaymentContract;
 
@@ -305,6 +313,48 @@ impl PaymentContract {
     pub fn get_version(env: Env) -> u32 {
         storage::bump_instance_ttl(&env);
         storage::get_contract_version(&env)
+    }
+
+    /// Set the default expiry (in seconds) applied to newly initiated multisig
+    /// payments. Admin only.
+    ///
+    /// The expiry must be at least [`MIN_MULTISIG_EXPIRY`] (60 seconds). A value
+    /// of `0` — or anything below the minimum — would cause every multisig
+    /// payment to expire immediately after initiation, making the feature
+    /// unusable (SC-060).
+    ///
+    /// # Parameters
+    /// - `admin` — Admin address; must be authenticated and satisfy the admin check.
+    /// - `expiry` — Default multisig expiry in seconds; must be
+    ///   `>= MIN_MULTISIG_EXPIRY`.
+    ///
+    /// # Errors
+    /// - [`PaymentError::Unauthorized`] if `admin` is not an admin.
+    /// - [`PaymentError::InvalidInput`] if `expiry < MIN_MULTISIG_EXPIRY`
+    ///   (including `expiry == 0`).
+    pub fn set_default_multisig_expiry(
+        env: Env,
+        admin: Address,
+        expiry: u64,
+    ) -> Result<(), PaymentError> {
+        storage::bump_instance_ttl(&env);
+        if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        helper::require_admin(&env, &admin)?;
+        if expiry < MIN_MULTISIG_EXPIRY {
+            return Err(PaymentError::InvalidInput);
+        }
+        storage::set_default_multisig_expiry(&env, expiry);
+        env.events().publish(
+            (String::from_str(&env, "default_multisig_expiry_set"),),
+            expiry,
+        );
+        Ok(())
+    }
+
+    /// Return the currently configured default multisig expiry, in seconds.
+    pub fn get_default_multisig_expiry(env: Env) -> u64 {
+        storage::bump_instance_ttl(&env);
+        storage::get_default_multisig_expiry(&env)
     }
 
     /// Set the refund window and grace buffer used by `initiate_refund`. Admin only.

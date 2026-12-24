@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 require('dotenv').config();
 const { SorobanRpc, Networks } = require('@stellar/stellar-sdk');
 const { Pool } = require('pg');
@@ -101,11 +102,17 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 // ── REST API ──────────────────────────────────────────────────────────────────
 
 app.get('/health', async (req, res) => {
+  if (shuttingDown) {
+    return res.status(503).json({ status: 'shutting_down' });
+  }
   try {
     await db.query('SELECT 1');
-    res.status(200).json({ status: 'ok' });
+    const { rows } = await db.query('SELECT MAX(ledger) AS last FROM events');
+    const lastIndexedLedger = Number(rows[0]?.last) || 0;
+    res.status(200).json({ status: 'ok', lastIndexedLedger, dbConnected: true });
   } catch (err) {
-    res.status(503).json({ status: 'down' });
+    logErrorWithRequestId(req.requestId, 'Health check failed:', err.message);
+    res.status(503).json({ status: 'error', lastIndexedLedger: null, dbConnected: false });
   }
 });
 
@@ -285,7 +292,7 @@ async function poll() {
   if (shuttingDown) return;
 
   const rpc = new SorobanRpc.Server(HORIZON_URL);
-  const startLedger = (await getLastIndexedLedger()) + 1;
+  const startLedger = await resolveStartLedger();
 
   const pollRequestId = crypto.randomUUID();
   logWithRequestId(pollRequestId, `Polling events from ledger ${startLedger} for contract ${CONTRACT_ID}`);
